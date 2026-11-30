@@ -141,10 +141,13 @@ class DrvHunt(App):
         ("k", "cursor_up", "up"),
     ]
 
-    def __init__(self, cache=CACHE, download=12, redact=False):
+    def __init__(self, cache=None, download=None, redact=False):
         super().__init__()
-        self.cache = cache
-        self.download = download
+        config = sweep.load_config()
+        self.cache = cache or sweep.config_value(
+            config, "ui", "cache", CACHE)
+        self.download = download or sweep.config_value(
+            config, "sweep", "download", 12)
         self.redact = redact
         self.drivers = []
 
@@ -201,8 +204,6 @@ class DrvHunt(App):
         self._log("r runs a live sweep, s saves the current table")
 
     def _set_rows(self, drivers, note):
-        if self.redact:
-            drivers = [self._mask(i, row) for i, row in enumerate(drivers, 1)]
         self.drivers = drivers
         table = self.query_one("#table", DataTable)
         table.clear()
@@ -211,7 +212,7 @@ class DrvHunt(App):
                 self._score(row),
                 self._state(row),
                 self._built(row),
-                row["name"][:30],
+                self._bar(22) if self.redact else row["name"][:30],
                 ",".join(row["flags"]),
                 str(row["codes"]),
                 key=str(index),
@@ -223,15 +224,8 @@ class DrvHunt(App):
         self._log(note)
         self._status()
 
-    def _mask(self, index, row):
-        row = dict(row)
-        row["name"] = f"driver-{index:02d}.sys"
-        row["package"] = f"vendor package {index:02d}"
-        row["devices"] = ["\\Device\\redacted"]
-        row["sha256"] = "0" * 64
-        row["update_id"] = "redacted"
-        row["path"] = ""
-        return row
+    def _bar(self, width):
+        return Text("\u2588" * width, style="#38424f")
 
     def _score(self, row):
         score = row["score"]
@@ -261,8 +255,10 @@ class DrvHunt(App):
         verdict = "worth probing" if not row["ms"] and row["codes"] >= 4 else (
             "static lead")
 
+        name = self._bar(22) if self.redact else Text(
+            row["name"], style=f"bold {TEXT}")
         head = Text.assemble(
-            (row["name"], f"bold {TEXT}"),
+            name,
             ("\n"),
             (f"score {row['score']}", f"bold {ACCENT}"),
             ("    built ", DIM),
@@ -276,21 +272,25 @@ class DrvHunt(App):
             ("\n\n"),
         )
         fields = [
-            ("signature", "WHQL (catalog)"),
-            ("blocklist", gate),
-            ("imports", ", ".join(row["apis"])),
-            ("ioctls", f"{row['codes']} codes"),
-            ("symbolic", "yes" if row["link"] else "no"),
-            ("device", (", ".join(row["devices"]) or "-")[:36]),
-            ("package", row["package"][:32]),
-            ("sha256", row["sha256"][:32]),
-            ("update", row.get("update_id", "-")),
+            ("signature", "WHQL (catalog)", 0),
+            ("blocklist", gate, 0),
+            ("imports", ", ".join(row["apis"]), 0),
+            ("ioctls", f"{row['codes']} codes", 0),
+            ("symbolic", "yes" if row["link"] else "no", 0),
+            ("device", (", ".join(row["devices"]) or "-")[:36], 24),
+            ("package", row["package"][:32], 32),
+            ("sha256", row["sha256"][:32], 32),
+            ("update", row.get("update_id", "-"), 36),
         ]
         body = Text()
-        for label, value in fields:
+        for label, value, mask_width in fields:
             style = gate_style if label == "blocklist" else TEXT
             body.append(f"{label:<11}", style=DIM)
-            body.append(f"{value}\n", style=style)
+            if self.redact and mask_width:
+                body.append_text(self._bar(mask_width))
+                body.append("\n")
+            else:
+                body.append(f"{value}\n", style=style)
         head.append_text(body)
         self.query_one("#details", Static).update(head)
 

@@ -163,6 +163,31 @@ happens locally. With no source argument the sweep refuses to run.
 That keeps the repository a scanner. Candidate drivers, hashes and packages stay
 under `corpus/`, which is gitignored.
 
+`drvhunt.toml` holds the defaults used when no flag is given:
+
+```toml
+[catalog]
+queries = ["asus", "msi", ...]
+pages = 2
+queries_file = ""
+catalog_file = ""
+
+[sweep]
+download = 18
+out = "corpus/sweep"
+
+[paths]
+blocklist = "corpus/DriverPolicy_Enforced.xml"
+loldrivers = "corpus/loldrivers.csv"
+
+[ui]
+cache = "corpus/sweep.json"
+```
+
+Set `catalog_file` to a package dump to skip searching entirely. Set
+`queries_file` to keep the term list outside the repository. Command-line flags
+override the file.
+
 ## Catalog sweep
 
 `sweep.py` runs the whole pipeline: search the catalog, pick packages, download

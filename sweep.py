@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 
 import catalog
 import drvhunt
@@ -27,6 +28,7 @@ import ioctls
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.join(ROOT, "corpus", "sweep")
 DEFAULT_CACHE = os.path.join(ROOT, "corpus", "sweep.json")
+DEFAULT_CONFIG = os.path.join(ROOT, "drvhunt.toml")
 
 WEIGHTS = {"section-map": 30, "mmmapio": 50, "phys-ranges": 25,
            "process": 15, "msr": 10}
@@ -163,6 +165,18 @@ def pick(entries, limit):
     return picked
 
 
+def load_config(path=None):
+    path = path or DEFAULT_CONFIG
+    if not os.path.exists(path):
+        return {}
+    with open(path, "rb") as handle:
+        return tomllib.load(handle)
+
+
+def config_value(config, section, key, default=None):
+    return (config.get(section) or {}).get(key, default)
+
+
 def load_queries(path):
     terms = []
     for line in open(path, encoding="utf-8"):
@@ -245,26 +259,43 @@ def format_rows(drivers):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=None,
+                    help="toml config; defaults to drvhunt.toml next to this file")
     ap.add_argument("--query", action="append", default=None,
                     help="catalog search term, repeatable")
     ap.add_argument("--queries", default=None,
                     help="file with one search term per line")
     ap.add_argument("--catalog", default=None,
                     help="prebuilt catalog json; skips searching entirely")
-    ap.add_argument("--pages", type=int, default=1)
-    ap.add_argument("--download", type=int, default=8,
+    ap.add_argument("--pages", type=int, default=None)
+    ap.add_argument("--download", type=int, default=None,
                     help="packages to download and scan")
-    ap.add_argument("--out", default=DEFAULT_OUT)
+    ap.add_argument("--out", default=None)
     ap.add_argument("--save", default=None,
                     help="write results as json")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
-    queries = args.query
-    if args.queries:
-        queries = (queries or []) + load_queries(args.queries)
-    drivers = run(queries, args.pages, args.download, args.out,
-                  catalog_path=args.catalog)
+    config = load_config(args.config)
+    queries = args.query or None
+    if queries is None:
+        queries = config_value(config, "catalog", "queries")
+    queries_file = args.queries or config_value(config, "catalog", "queries_file")
+    if queries_file:
+        queries = (queries or []) + load_queries(queries_file)
+
+    catalog_path = args.catalog or config_value(config, "catalog", "catalog_file")
+    pages = args.pages if args.pages is not None else config_value(
+        config, "catalog", "pages", 1)
+    download = args.download if args.download is not None else config_value(
+        config, "sweep", "download", 8)
+    out = args.out or config_value(config, "sweep", "out", DEFAULT_OUT)
+    blocklist = config_value(config, "paths", "blocklist")
+    loldrivers = config_value(config, "paths", "loldrivers")
+
+    drivers = run(queries, pages, download, out,
+                  blocklist=blocklist, loldrivers=loldrivers,
+                  catalog_path=catalog_path)
     if args.save or args.json:
         text = json.dumps(drivers, indent=1)
         if args.save:

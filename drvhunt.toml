@@ -1,0 +1,27 @@
+# drvhunt sweep config
+#
+# Search terms are starting points, not a finding list. Anything downloaded
+# lands under sweep.out, which is gitignored.
+
+[catalog]
+queries = [
+  "asus", "msi", "gigabyte", "asrock", "razer", "corsair", "nzxt", "evga",
+  "logitech", "steelseries", "thermaltake", "cooler master", "sapphire",
+  "zotac", "palit", "acer", "dell", "lenovo", "samsung", "realtek",
+  "rgb", "fan control", "thermal", "overclock", "gaming keyboard",
+  "gaming mouse", "motherboard utility", "water cooler", "lcd display",
+]
+pages = 2
+queries_file = ""
+catalog_file = ""
+
+[sweep]
+download = 18
+out = "corpus/sweep"
+
+[paths]
+blocklist = "corpus/DriverPolicy_Enforced.xml"
+loldrivers = "corpus/loldrivers.csv"
+
+[ui]
+cache = "corpus/sweep.json"
