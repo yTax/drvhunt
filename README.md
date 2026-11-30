@@ -84,9 +84,18 @@ get the ranked list, and `deep` a specific file without leaving the session.
 
 ## Stage 3 status
 
-`--dispatch` resolves `IRP_MJ_DEVICE_CONTROL` from the
-`DriverObject->MajorFunction[14]` store and lists IOCTL-shaped constants inside
-it. It works for DirectIo64 (`0x8011E044` and friends) but misses drivers where
-the compiler splits the assignment or uses a jump table (gibepext, pstrip64).
-It is marked experimental; the next step is a Ghidra headless script that
-resolves the dispatch properly and walks switch tables.
+`--dispatch` uses capstone: it finds the `DriverObject->MajorFunction[14]` store,
+resolves the handler, follows one level of direct calls, and lists the
+IOCTL-shaped constants in those regions.
+
+Works:
+
+```
+DirectIo64.sys  handler 0x1400010C0  -> 0x8011E044 0x8011E04C 0x8011E050 ...
+gibepext.sys    handler 0x140001E80  -> 0x0022E00C 0x0022E010
+```
+
+Still missed: dispatchers that use `sub eax, base; jmp [table+rax*8]` with no
+`cmp reg, imm32` at all (`pstrip64.sys`). Resolving those needs the switch
+table walked, which is the next step.
+
