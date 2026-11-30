@@ -252,7 +252,7 @@ def main():
           f"loldrivers {len(lol_hashes)} hashes)")
     print()
 
-    dumpbin = guess_dumpbin() if (args.deep or args.dispatch) else None
+    dumpbin = guess_dumpbin() if args.deep else None
     for r in rows:
         if args.deep and args.min_tier == "section-map" and "section-map" not in r["flags"]:
             continue
@@ -282,4 +282,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
