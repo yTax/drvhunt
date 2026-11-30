@@ -207,12 +207,66 @@ def deep_scan(path, dumpbin, max_size=8 * 1024 * 1024):
             "all": sorted({v for _, v in cmps})}, None
 
 
+def dispatch_scan(path, dumpbin, max_size=8 * 1024 * 1024):
+    """Find the IRP_MJ_DEVICE_CONTROL handler and list IOCTL-shaped constants
+    and jump-table dispatches inside it."""
+    if os.path.getsize(path) > max_size:
+        return None, "too large for stage 3"
+    try:
+        out = subprocess.check_output([dumpbin, "/disasm", path], stderr=subprocess.STDOUT)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return None, f"dumpbin failed: {exc}"
+    lines = out.decode("latin1", "replace").splitlines()
+    info_base = read_pe(path)["image_base"]
+
+    # DriverObject->MajorFunction[14] == +0x70. Look for a store to it and
+    # resolve the source register from a nearby lea.
+    handler = None
+    for i, line in enumerate(lines):
+        m = re.search(r"mov\s+qword ptr \[(\w+)\+70h\],\s*(\w+)", line, re.I)
+        if not m:
+            continue
+        src = m.group(2)
+        for j in range(i - 1, max(0, i - 200), -1):
+            lm = re.search(r"lea\s+" + re.escape(src) + r",\[([0-9A-F]+)h\]", lines[j], re.I)
+            if lm:
+                candidate = int(lm.group(1), 16)
+                if info_base <= candidate < info_base + 0x400000:
+                    handler = candidate
+                    break
+        if handler:
+            break
+    if not handler:
+        return None, "no MajorFunction[14] store found"
+
+    lo, hi = handler, handler + 0x800
+    cmps, tables = set(), []
+    for line in lines:
+        s = line.strip()
+        m = re.match(r"([0-9A-F]+):", s)
+        if not m:
+            continue
+        addr = int(m.group(1), 16)
+        if not (lo <= addr <= hi):
+            continue
+        cm = re.search(r"\bcmp\s+\w+,\s*([0-9A-F]+)h\s*$", s, re.I)
+        if cm:
+            value = int(cm.group(1), 16)
+            if 0x80000000 <= value <= 0x80FFFFFF or 0x00020000 <= value <= 0x003FFFFF:
+                cmps.add(value)
+        if re.search(r"jmp\s+qword ptr \[", s, re.I):
+            tables.append(addr)
+
+    return {"handler": handler, "ioctls": sorted(cmps), "table_jumps": len(tables)}, None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("target")
     ap.add_argument("--blocklist", default="")
     ap.add_argument("--loldrivers", default="")
     ap.add_argument("--deep", action="store_true")
+    ap.add_argument("--dispatch", action="store_true")
     ap.add_argument("--min-tier", choices=["section-map", "mmmapio"], default="section-map")
     args = ap.parse_args()
 
@@ -251,7 +305,7 @@ def main():
           f"loldrivers {len(lol_hashes)} hashes)")
     print()
 
-    dumpbin = guess_dumpbin() if args.deep else None
+    dumpbin = guess_dumpbin() if (args.deep or args.dispatch) else None
     for r in rows:
         if args.deep and args.min_tier == "section-map" and "section-map" not in r["flags"]:
             continue
@@ -267,6 +321,15 @@ def main():
                 codes = " ".join(f"0x{c:08X}" for c in related[:16])
                 print(f"      calls: {', '.join(detail['apis'])}")
                 print(f"      ioctl candidates: {codes}")
+        if args.dispatch:
+            detail, err = dispatch_scan(r["path"], dumpbin)
+            if err:
+                print(f"      stage3: {err}")
+            elif detail:
+                codes = " ".join(f"0x{c:08X}" for c in detail["ioctls"][:16]) or "-"
+                print(f"      dispatch handler: 0x{detail['handler']:X}  "
+                      f"switch jumps: {detail['table_jumps']}")
+                print(f"      ioctls in handler: {codes}")
 
 
 if __name__ == "__main__":

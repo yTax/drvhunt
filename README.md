@@ -1,16 +1,16 @@
-# drvhunt
+﻿# drvhunt
 
 Static triage for signed Windows drivers that expose physical memory access.
 Nothing is loaded or executed.
 
 ## What it does
 
-**Stage 1** — walks `.sys` files, parses imports, flags dangerous primitives
+**Stage 1** â€” walks `.sys` files, parses imports, flags dangerous primitives
 (`ZwOpenSection`/`ZwMapViewOfSection`, `MmMapIoSpace`, `MmGetPhysicalMemoryRanges`,
 process ops, MSR), and cross-checks every hash against the Microsoft vulnerable
 driver blocklist and the LOLDrivers feed.
 
-**Stage 2** (`--deep`) — disassembles with `dumpbin`, maps each `call qword ptr [IAT]`
+**Stage 2** (`--deep`) â€” disassembles with `dumpbin`, maps each `call qword ptr [IAT]`
 to its API, and pulls the `CTL_CODE`-shaped constants found near calls to the
 dangerous APIs. That gives candidate IOCTL numbers to feed into a disassembler.
 
@@ -24,7 +24,7 @@ python drvhunt.py <dir-or-file> [--deep]
 
 Inputs:
 
-- blocklist: <https://aka.ms/VulnerableDriverBlockList> → `DriverPolicy_Enforced.xml`
+- blocklist: <https://aka.ms/VulnerableDriverBlockList> â†’ `DriverPolicy_Enforced.xml`
 - LOLDrivers: <https://www.loldrivers.io/api/drivers.csv>
 - `dumpbin.exe` for stage 2 (part of Visual Studio); set `DRVHUNT_DUMPBIN` if it
   isn't in a default path
@@ -59,3 +59,34 @@ python drvhunt.py C:\Windows\System32\DriverStore\FileRepository --deep
 On a stock 25H2 machine that's 262 drivers with dangerous imports, 14 of them
 section-map and not blocklisted (Broadcom/NVIDIA/Hyper-V/storage drivers).
 Most are hardware-internal, which is why stage 2 exists.
+
+## MCP server
+
+`mcp_server.py` wraps the scanner for an MCP client. One JSON-RPC object per
+line on stdin/stdout, three tools: `scan`, `deep`, `dispatch`.
+
+Register it in `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "drvhunt": {
+      "type": "local",
+      "command": ["python", "path/to/drvhunt/mcp_server.py"],
+      "enabled": true
+    }
+  }
+}
+```
+
+Then the agent can call `scan` on `C:\Windows\System32\DriverStore\FileRepository`,
+get the ranked list, and `deep` a specific file without leaving the session.
+
+## Stage 3 status
+
+`--dispatch` resolves `IRP_MJ_DEVICE_CONTROL` from the
+`DriverObject->MajorFunction[14]` store and lists IOCTL-shaped constants inside
+it. It works for DirectIo64 (`0x8011E044` and friends) but misses drivers where
+the compiler splits the assignment or uses a jump table (gibepext, pstrip64).
+It is marked experimental; the next step is a Ghidra headless script that
+resolves the dispatch properly and walks switch tables.
