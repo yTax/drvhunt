@@ -94,6 +94,8 @@ def driver_rows(folder, title, block_hashes, block_names, lol_hashes):
             except OSError:
                 continue
             flags = drvhunt.classify(info["imports"])
+            names = {n for _, n, _ in info["imports"]}
+            gate = "SYSTEM" if {"ZwOpenProcessTokenEx", "RtlEqualSid"} <= names else "none"
             if not flags:
                 continue
             digest = hashlib.sha256(info["raw"]).hexdigest().upper()
@@ -120,12 +122,14 @@ def driver_rows(folder, title, block_hashes, block_names, lol_hashes):
                 score -= 1000
             if digest in lol_hashes:
                 score -= 60
+            if gate == "SYSTEM":
+                score -= 25
             rows.append({
                 "name": name, "path": path, "sha256": digest,
                 "flags": flags, "apis": apis, "devices": devices,
                 "built": info.get("built", 0), "score": score,
                 "ms": blocked, "lol": digest in lol_hashes,
-                "codes": codes, "link": link,
+                "codes": codes, "link": link, "gate": gate,
                 "package": title,
             })
     return rows
@@ -248,6 +252,7 @@ def format_rows(drivers):
                      f"{','.join(r['flags']):24} {r['name']}")
         lines.append(f"      {r['package'][:70]}")
         lines.append(f"      apis: {', '.join(r['apis'])}")
+        lines.append(f"      gate: {r.get('gate', '?')}")
         if r["codes"] or r["link"]:
             lines.append(f"      ioctl codes: {r['codes']}  symbolic link: "
                          f"{int(r['link'])}")

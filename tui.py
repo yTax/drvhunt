@@ -273,6 +273,7 @@ class DrvHunt(App):
         )
         fields = [
             ("signature", "WHQL (catalog)", 0),
+            ("gate", row.get("gate", "unknown"), 0),
             ("blocklist", gate, 0),
             ("imports", ", ".join(row["apis"]), 0),
             ("ioctls", f"{row['codes']} codes", 0),

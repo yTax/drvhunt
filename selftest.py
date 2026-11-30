@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+import analysis
 import catalog
 import drvhunt
 import ioctls
@@ -136,6 +137,22 @@ def test_driver_rows():
     return f"{len(rows)} rows"
 
 
+def test_analysis():
+    files = drivers()
+    if not files:
+        return "skip"
+    loaded = analysis.load(files[0])
+    assert loaded, "no .text"
+    info, insns = loaded
+    kind, _detail = analysis.gate(info)
+    assert kind in ("SYSTEM", "token", "none"), kind
+    sites = analysis.map_sites(info, insns)
+    for site in sites:
+        if "SystemBuffer" in site["expr"]:
+            assert site["source"] == "user", "SystemBuffer site not marked user"
+    return f"{len(sites)} map sites"
+
+
 def test_cli():
     if not drivers():
         return "skip"
@@ -158,6 +175,7 @@ def main():
         ("catalog scoring", test_scoring),
         ("package selection", test_pick),
         ("driver scan", test_driver_rows),
+        ("gate and map analysis", test_analysis),
         ("cli json", test_cli),
     ]
     passed = sum(check(name, fn) for name, fn in checks)

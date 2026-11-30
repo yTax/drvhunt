@@ -123,6 +123,31 @@ Not covered: dispatchers that compute the code (`sub eax, base`) and jump
 through a table without comparing constants - `pstrip64.sys` returns
 `no IOCTL-shaped constants`. Walking the switch table is the next step.
 
+## Caller gate and map provenance
+
+`analysis.py` answers two questions the imports alone cannot:
+
+```
+python analysis.py some-driver.sys
+```
+
+```
+gate: SYSTEM  (ZwOpenProcessTokenEx, ZwQueryInformationToken, RtlEqualSid)
+map:  0x140001e46  func 0x140001e18  derived  [rcx] (parameter pointer)
+      | caller 0x140002cff passes slot[rsp+0x40] <- ...
+```
+
+`gate` is `SYSTEM` when the driver opens the caller token and compares a SID,
+`token` when it opens one without the compare, `none` otherwise. A SYSTEM gate
+means a user process cannot issue the IOCTL; the sweep subtracts 25 points for
+it and shows the value in the detail panel.
+
+`map` walks the `MmMapIoSpace` argument backwards. `user` means the physical
+address came from the IRP system buffer, `fixed` means a constant, `derived`
+means a platform helper or CPUID result, `unclear` means the chain did not
+resolve. The expression is printed next to the verdict so the answer can be
+checked by hand.
+
 ## Catalog skim
 
 `catalog.py` queries the Microsoft Update Catalog and scores driver packages by
