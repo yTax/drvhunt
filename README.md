@@ -166,3 +166,4 @@ Every file in that corpus is also in LOLDrivers, so anti-cheat vendors already
 have the hashes. The corpus is useful for testing a pipeline or for parts, not
 as a source of a driver nobody recognises. Fresh drivers come from the Update
 Catalog or a vendor installer that has not been indexed yet.
+

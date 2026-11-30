@@ -5,12 +5,16 @@ Queries the public catalog, parses the result table, and scores each entry by
 recency and by whether the title looks like a user-facing utility driver
 (RGB, fan, thermal, overclock, peripherals) rather than core chipset plumbing.
 
-Nothing is downloaded or executed.
+Searching only reads the result page. `--get UPDATE_ID` downloads one package
+and expands it with expand.exe.
 """
 import argparse
 import datetime
 import json
+import os
 import re
+import subprocess
+import sys
 import urllib.parse
 import urllib.request
 
@@ -155,6 +159,40 @@ def search(query, pages):
     return rows
 
 
+def download(update_id, outdir):
+    payload = urllib.parse.urlencode({
+        "updateIDs": json.dumps([{
+            "size": 0, "updateID": update_id, "uidInfo": update_id,
+        }]),
+        "updateIDsBlockedForImport": "",
+        "wsusApiPresent": "",
+        "contentImport": "",
+        "sku": "",
+        "serverName": "",
+        "ssl": "",
+        "portNumber": "",
+        "version": "",
+    }).encode()
+    request = urllib.request.Request(
+        "https://www.catalog.update.microsoft.com/DownloadDialog.aspx",
+        data=payload,
+        headers={"User-Agent": "Mozilla/5.0",
+                 "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        html_text = response.read().decode("utf-8", "replace")
+    links = [u for u in re.findall(r'https?://[^"\'\s]+', html_text)
+             if u.lower().endswith(".cab")]
+    if not links:
+        raise SystemExit("no cab link for that update id")
+
+    os.makedirs(outdir, exist_ok=True)
+    cab_path = os.path.join(outdir, "package.cab")
+    urllib.request.urlretrieve(links[0], cab_path)
+    subprocess.run(["expand.exe", cab_path, "-F:*", outdir], check=True)
+    os.remove(cab_path)
+    return outdir
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("query", nargs="?")
@@ -162,7 +200,13 @@ def main():
     ap.add_argument("--pages", type=int, default=1)
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--get", metavar="UPDATE_ID")
+    ap.add_argument("--out", default="corpus/catalog")
     args = ap.parse_args()
+
+    if args.get:
+        print(download(args.get, args.out))
+        return
 
     queries = [args.query] if args.query else []
     if args.scenes:
@@ -186,6 +230,6 @@ def main():
 
 
 if __name__ == "__main__":
-    import sys
     main()
+
 

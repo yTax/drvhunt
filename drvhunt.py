@@ -240,7 +240,7 @@ def main():
     ap.add_argument("--dispatch", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--sort", choices=["tier", "date"], default="tier")
-    ap.add_argument("--min-tier", choices=["section-map", "mmmapio"], default="section-map")
+    ap.add_argument("--min-tier", choices=["all", "section-map", "mmmapio"], default="all")
     args = ap.parse_args()
 
     block_hashes, block_names = load_blocklist(args.blocklist)
@@ -288,7 +288,7 @@ def main():
 
     dumpbin = guess_dumpbin() if args.deep else None
     for r in rows:
-        if args.deep and args.min_tier == "section-map" and "section-map" not in r["flags"]:
+        if args.deep and args.min_tier != "all" and args.min_tier not in r["flags"]:
             continue
         state = "MS" if r["ms"] else ("LOL" if r["lol"] else "clean")
         print(f"{state:5} {r['sha256'][:12]} {','.join(r['flags']):28} {r['name']}")
