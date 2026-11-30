@@ -131,3 +131,38 @@ looks like a security update.
 
 The missing step is downloading the CAB for a scored entry, expanding it with
 `expand.exe`, and running stage 1/2 over the `.sys` files inside.
+
+
+## Corpus sources
+
+`corpus.py` fetches the known collections into `corpus/` (gitignored) and runs
+the scanner against them with the blocklist and LOLDrivers feeds applied.
+
+```
+python corpus.py update
+python corpus.py scan
+python corpus.py scan --deep --dispatch
+```
+
+`update` pulls:
+
+- `namazso/physmem_drivers` - signed drivers that expose physical memory or
+  kernel memory primitives, one file per build. 132 files, 40 driver families.
+- LOLDrivers API - 713 records, 2430 samples, flattened to a SHA-256 list.
+- Microsoft vulnerable driver blocklist - 1660 hashes, 151 file names.
+
+`scan` defaults to `--sort date`, so the newest builds come first.
+
+Current numbers for the namazso corpus:
+
+```
+132 drivers with dangerous imports
+ 65 expose \Device\PhysicalMemory
+ 63 of those are not on the Microsoft blocklist
+ 40 distinct driver families
+```
+
+Every file in that corpus is also in LOLDrivers, so anti-cheat vendors already
+have the hashes. The corpus is useful for testing a pipeline or for parts, not
+as a source of a driver nobody recognises. Fresh drivers come from the Update
+Catalog or a vendor installer that has not been indexed yet.

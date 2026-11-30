@@ -8,6 +8,7 @@ Stage 2 (--deep): disassemble with dumpbin, map IAT calls, and pull the
          CTL_CODE-shaped constants around calls to the dangerous APIs.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -27,7 +28,7 @@ DANGEROUS = SECTION_MAP | PHYS_MAP | PHYS_RANGES
 
 def read_pe(path):
     data = open(path, "rb").read()
-    info = {"image_base": 0, "imports": [], "raw": data}
+    info = {"image_base": 0, "imports": [], "raw": data, "built": 0}
     if len(data) < 0x40 or data[:2] != b"MZ":
         return info
     e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
@@ -36,6 +37,7 @@ def read_pe(path):
     coff = e_lfanew + 4
     num_sections = struct.unpack_from("<H", data, coff + 2)[0]
     opt_size = struct.unpack_from("<H", data, coff + 16)[0]
+    info["built"] = struct.unpack_from("<I", data, coff + 4)[0]
     opt = coff + 20
     magic = struct.unpack_from("<H", data, opt)[0]
     if magic == 0x20B:
@@ -237,6 +239,7 @@ def main():
     ap.add_argument("--deep", action="store_true")
     ap.add_argument("--dispatch", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--sort", choices=["tier", "date"], default="tier")
     ap.add_argument("--min-tier", choices=["section-map", "mmmapio"], default="section-map")
     args = ap.parse_args()
 
@@ -246,7 +249,7 @@ def main():
     files = []
     if os.path.isdir(args.target):
         for root, _, names in os.walk(args.target):
-            files += [os.path.join(root, n) for n in names if n.lower().endswith(".sys")]
+            files += [os.path.join(root, n) for n in names if n.lower().endswith((".sys", ".bin"))]
     else:
         files.append(args.target)
 
@@ -265,11 +268,14 @@ def main():
             "path": path, "name": name, "sha256": digest, "flags": flags,
             "ms": digest in block_hashes or name.lower() in block_names,
             "lol": digest in lol_hashes,
+            "built": info.get("built", 0),
             "devices": device_names(info["raw"]),
         })
 
     order = {"section-map": 0, "mmmapio": 1, "phys-ranges": 2, "process": 3, "msr": 4}
     rows.sort(key=lambda r: (min(order[f] for f in r["flags"]), r["ms"], r["lol"]))
+    if args.sort == "date":
+        rows.sort(key=lambda r: r["built"], reverse=True)
 
     if args.json:
         print(json.dumps(rows, indent=1))
@@ -287,6 +293,10 @@ def main():
         state = "MS" if r["ms"] else ("LOL" if r["lol"] else "clean")
         print(f"{state:5} {r['sha256'][:12]} {','.join(r['flags']):28} {r['name']}")
         print(f"      {r['path']}")
+        if r.get("built"):
+            stamp = datetime.datetime.fromtimestamp(
+                r["built"], datetime.timezone.utc).strftime("%Y-%m-%d")
+            print(f"      built: {stamp}")
         if r.get("devices"):
             print(f"      devices: {', '.join(r['devices'][:3])}")
         if args.deep:
@@ -312,5 +322,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
