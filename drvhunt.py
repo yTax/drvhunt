@@ -9,6 +9,7 @@ Stage 2 (--deep): disassemble with dumpbin, map IAT calls, and pull the
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import struct
@@ -207,6 +208,27 @@ def deep_scan(path, dumpbin, max_size=8 * 1024 * 1024):
             "all": sorted({v for _, v in cmps})}, None
 
 
+def device_names(data):
+    names = set()
+    needle = "\\Device\\".encode("utf-16-le")
+    i = 0
+    while True:
+        i = data.find(needle, i)
+        if i < 0:
+            break
+        end = i
+        while end + 1 < len(data) and data[end:end + 2] != b"\0\0":
+            end += 2
+        try:
+            value = data[i:end].decode("utf-16-le")
+            if 2 < len(value) < 120:
+                names.add(value)
+        except UnicodeDecodeError:
+            pass
+        i += 2
+    return sorted(names)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("target")
@@ -214,6 +236,7 @@ def main():
     ap.add_argument("--loldrivers", default="")
     ap.add_argument("--deep", action="store_true")
     ap.add_argument("--dispatch", action="store_true")
+    ap.add_argument("--json", action="store_true")
     ap.add_argument("--min-tier", choices=["section-map", "mmmapio"], default="section-map")
     args = ap.parse_args()
 
@@ -242,10 +265,15 @@ def main():
             "path": path, "name": name, "sha256": digest, "flags": flags,
             "ms": digest in block_hashes or name.lower() in block_names,
             "lol": digest in lol_hashes,
+            "devices": device_names(info["raw"]),
         })
 
     order = {"section-map": 0, "mmmapio": 1, "phys-ranges": 2, "process": 3, "msr": 4}
     rows.sort(key=lambda r: (min(order[f] for f in r["flags"]), r["ms"], r["lol"]))
+
+    if args.json:
+        print(json.dumps(rows, indent=1))
+        return
 
     print(f"{len(rows)} drivers with dangerous imports "
           f"(blocklist {len(block_hashes)} hashes / {len(block_names)} names, "
@@ -259,6 +287,8 @@ def main():
         state = "MS" if r["ms"] else ("LOL" if r["lol"] else "clean")
         print(f"{state:5} {r['sha256'][:12]} {','.join(r['flags']):28} {r['name']}")
         print(f"      {r['path']}")
+        if r.get("devices"):
+            print(f"      devices: {', '.join(r['devices'][:3])}")
         if args.deep:
             detail, err = deep_scan(r["path"], dumpbin)
             if err:

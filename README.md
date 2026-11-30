@@ -100,7 +100,7 @@ on bxvbda (a cleanup stub). Clustering avoids that class of error: if the codes
 aren't there, there's nothing to report.
 
 Not covered: dispatchers that compute the code (`sub eax, base`) and jump
-through a table without comparing constants — `pstrip64.sys` returns
+through a table without comparing constants - `pstrip64.sys` returns
 `no IOCTL-shaped constants`. Walking the switch table is the next step.
 
 
