@@ -28,14 +28,6 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.join(ROOT, "corpus", "sweep")
 DEFAULT_CACHE = os.path.join(ROOT, "corpus", "sweep.json")
 
-VENDORS = [
-    "asus", "msi", "gigabyte", "asrock", "razer", "corsair", "nzxt", "evga",
-    "logitech", "steelseries", "thermaltake", "cooler master", "sapphire",
-    "zotac", "palit", "acer", "dell", "lenovo", "samsung", "realtek",
-]
-
-QUERIES = VENDORS + catalog.SCENES
-
 WEIGHTS = {"section-map": 30, "mmmapio": 50, "phys-ranges": 25,
            "process": 15, "msr": 10}
 
@@ -171,9 +163,31 @@ def pick(entries, limit):
     return picked
 
 
+def load_queries(path):
+    terms = []
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            terms.append(line)
+    return terms
+
+
+def load_catalog(path):
+    rows = json.load(open(path, encoding="utf-8"))
+    for row in rows:
+        row.setdefault("classification", "Drivers")
+        row.setdefault("score", catalog.score(row))
+    return rows
+
+
 def run(queries=None, pages=1, download=8, out=DEFAULT_OUT,
-        blocklist=None, loldrivers=None, log=print):
-    entries = collect(queries or QUERIES, pages, log)
+        blocklist=None, loldrivers=None, log=print, catalog_path=None):
+    if catalog_path:
+        entries = load_catalog(catalog_path)
+    elif queries:
+        entries = collect(queries, pages, log)
+    else:
+        raise SystemExit("no catalog: pass --query, --queries FILE or --catalog FILE")
     picked = pick(entries, download)
     log(f"{len(entries)} packages, downloading {len(picked)}")
 
@@ -233,6 +247,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--query", action="append", default=None,
                     help="catalog search term, repeatable")
+    ap.add_argument("--queries", default=None,
+                    help="file with one search term per line")
+    ap.add_argument("--catalog", default=None,
+                    help="prebuilt catalog json; skips searching entirely")
     ap.add_argument("--pages", type=int, default=1)
     ap.add_argument("--download", type=int, default=8,
                     help="packages to download and scan")
@@ -242,7 +260,11 @@ def main():
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
-    drivers = run(args.query, args.pages, args.download, args.out)
+    queries = args.query
+    if args.queries:
+        queries = (queries or []) + load_queries(args.queries)
+    drivers = run(queries, args.pages, args.download, args.out,
+                  catalog_path=args.catalog)
     if args.save or args.json:
         text = json.dumps(drivers, indent=1)
         if args.save:

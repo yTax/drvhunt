@@ -141,10 +141,11 @@ class DrvHunt(App):
         ("k", "cursor_up", "up"),
     ]
 
-    def __init__(self, cache=CACHE, download=12):
+    def __init__(self, cache=CACHE, download=12, redact=False):
         super().__init__()
         self.cache = cache
         self.download = download
+        self.redact = redact
         self.drivers = []
 
     def compose(self) -> ComposeResult:
@@ -200,6 +201,8 @@ class DrvHunt(App):
         self._log("r runs a live sweep, s saves the current table")
 
     def _set_rows(self, drivers, note):
+        if self.redact:
+            drivers = [self._mask(i, row) for i, row in enumerate(drivers, 1)]
         self.drivers = drivers
         table = self.query_one("#table", DataTable)
         table.clear()
@@ -219,6 +222,16 @@ class DrvHunt(App):
         self.query_one("#results").border_subtitle = f"{len(drivers)} drivers"
         self._log(note)
         self._status()
+
+    def _mask(self, index, row):
+        row = dict(row)
+        row["name"] = f"driver-{index:02d}.sys"
+        row["package"] = f"vendor package {index:02d}"
+        row["devices"] = ["\\Device\\redacted"]
+        row["sha256"] = "0" * 64
+        row["update_id"] = "redacted"
+        row["path"] = ""
+        return row
 
     def _score(self, row):
         score = row["score"]

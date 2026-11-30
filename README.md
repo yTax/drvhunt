@@ -26,7 +26,7 @@ python tui.py
 <img src="docs/tui.png" alt="drvhunt sweep results" width="960">
 
 Keys: `r` run a sweep, `l` load the cache, `s` save the table, `j`/`k` move,
-`q` quit. `sweep.json` is written under `corpus/` and read on start.
+`q` quit. `sweep.json` is written under `corpus/` and read on start. Screenshot is redacted: driver names, packages, hashes and update ids are placeholders.
 
 ## Usage
 
@@ -146,6 +146,22 @@ looks like a security update.
 The missing step is downloading the CAB for a scored entry, expanding it with
 `expand.exe`, and running stage 1/2 over the `.sys` files inside.
 
+
+## Bring your own catalog
+
+The tool ships no query list and no results. Point it at a catalog you built:
+
+```
+python sweep.py --queries my-terms.txt --pages 2 --download 12
+python sweep.py --catalog my-catalog.json --download 12
+```
+
+`my-terms.txt` is one search term per line. `my-catalog.json` is a list of
+objects with `id`, `title`, `version`, `date`, `size`, `classification`; scoring
+happens locally. With no source argument the sweep refuses to run.
+
+That keeps the repository a scanner. Candidate drivers, hashes and packages stay
+under `corpus/`, which is gitignored.
 
 ## Catalog sweep
 
