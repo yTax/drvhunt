@@ -1,16 +1,16 @@
-﻿# drvhunt
+# drvhunt
 
 Static triage for signed Windows drivers that expose physical memory access.
 Nothing is loaded or executed.
 
 ## What it does
 
-**Stage 1** â€” walks `.sys` files, parses imports, flags dangerous primitives
+**Stage 1** - walks `.sys` files, parses imports, flags dangerous primitives
 (`ZwOpenSection`/`ZwMapViewOfSection`, `MmMapIoSpace`, `MmGetPhysicalMemoryRanges`,
 process ops, MSR), and cross-checks every hash against the Microsoft vulnerable
 driver blocklist and the LOLDrivers feed.
 
-**Stage 2** (`--deep`) â€” disassembles with `dumpbin`, maps each `call qword ptr [IAT]`
+**Stage 2** (`--deep`) - disassembles with `dumpbin`, maps each `call qword ptr [IAT]`
 to its API, and pulls the `CTL_CODE`-shaped constants found near calls to the
 dangerous APIs. That gives candidate IOCTL numbers to feed into a disassembler.
 
@@ -24,7 +24,7 @@ python drvhunt.py <dir-or-file> [--deep]
 
 Inputs:
 
-- blocklist: <https://aka.ms/VulnerableDriverBlockList> â†’ `DriverPolicy_Enforced.xml`
+- blocklist: <https://aka.ms/VulnerableDriverBlockList> -> `DriverPolicy_Enforced.xml`
 - LOLDrivers: <https://www.loldrivers.io/api/drivers.csv>
 - `dumpbin.exe` for stage 2 (part of Visual Studio); set `DRVHUNT_DUMPBIN` if it
   isn't in a default path
@@ -132,6 +132,41 @@ looks like a security update.
 The missing step is downloading the CAB for a scored entry, expanding it with
 `expand.exe`, and running stage 1/2 over the `.sys` files inside.
 
+
+## Catalog sweep
+
+`sweep.py` runs the whole pipeline: search the catalog, pick packages, download
+and expand them, scan every `.sys`, rank the drivers by primitive and context.
+
+```
+python sweep.py --pages 1 --download 12
+python sweep.py --query asus --query corsair --download 6 --json
+```
+
+Selection skips INF-only package classes (monitor, keyboard, mouse, camera,
+audio, firmware) and takes at most two packages per vendor. Ranking is exposed
+primitive (mmmapio > section-map > phys-ranges), a `\Device\PhysicalMemory`
+string in the image, build recency, IOCTL code cluster size, and a
+`IoCreateSymbolicLink` import. Microsoft blocklist hits drop by 1000, LOLDrivers
+hits by 60.
+
+Example over the default query list:
+
+```
+152 packages, downloading 12
+9 drivers with dangerous imports
+ 109 clean 2025-02-05  mmmapio  AsusSAIO.sys
+      ASUSTeK COMPUTER INC. - System - 1.1.36.0
+      apis: MmMapIoSpace
+      ioctl codes: 12  symbolic link: 1
+```
+
+Signing: these packages are distributed by Microsoft and the extracted binaries
+carry the WHQL EKU `1.3.6.1.4.1.311.10.3.39`, which is what HVCI checks. The
+remaining gate is the blocklist, and the sweep checks it.
+
+Not covered: no IOCTL probing, so "has a code" is not "the code maps memory".
+A driver with `symbolic link: 0` can still expose a device interface through WDF.
 
 ## Corpus sources
 

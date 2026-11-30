@@ -22,9 +22,11 @@ BASE = "https://www.catalog.update.microsoft.com/Search.aspx?q="
 
 KEYWORDS = {
     "rgb": 8, "led": 6, "fan": 6, "thermal": 6, "sensor": 4, "overclock": 8,
-    "tuner": 7, "monitor": 3, "benchmark": 5, "utility": 4, "gaming": 6,
-    "audio": 3, "keyboard": 5, "mouse": 5, "dock": 3, "firmware": 2,
-    "memory": 3, "chipset": 2, "controller": 3, "display": 2, "usb": 2,
+    "tuner": 7, "benchmark": 5, "utility": 4, "gaming": 6,
+    "system": 6, "chipset": 2, "controller": 3, "usb": 2,
+    # INF-only package classes: they win on recency and ship no .sys
+    "monitor": -25, "keyboard": -10, "mouse": -10, "display": -8,
+    "hidclass": -12, "audio": -15,
 }
 
 VENDORS = {
@@ -188,7 +190,8 @@ def download(update_id, outdir):
     os.makedirs(outdir, exist_ok=True)
     cab_path = os.path.join(outdir, "package.cab")
     urllib.request.urlretrieve(links[0], cab_path)
-    subprocess.run(["expand.exe", cab_path, "-F:*", outdir], check=True)
+    subprocess.run(["expand.exe", cab_path, "-F:*", outdir], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.remove(cab_path)
     return outdir
 
