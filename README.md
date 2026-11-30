@@ -1,7 +1,7 @@
 # drvhunt
 
 Static triage for signed Windows drivers that expose physical memory access.
-Nothing is loaded or executed.
+No driver is loaded or executed; downloaded packages are only expanded and read.
 
 ## What it does
 
@@ -39,7 +39,7 @@ python drvhunt.py <dir-or-file> [--deep]
 Inputs:
 
 - blocklist: <https://aka.ms/VulnerableDriverBlockList> -> `DriverPolicy_Enforced.xml`
-- LOLDrivers: <https://www.loldrivers.io/api/drivers.csv>
+- LOLDrivers: <https://www.loldrivers.io/api/drivers.json>
 - `dumpbin.exe` for stage 2 (part of Visual Studio); set `DRVHUNT_DUMPBIN` if it
   isn't in a default path
 
@@ -143,8 +143,7 @@ gaming keyboard, gaming mouse, motherboard utility, water cooler, lcd display).
 The score is recency (0-50) plus keyword and vendor weight, minus anything that
 looks like a security update.
 
-The missing step is downloading the CAB for a scored entry, expanding it with
-`expand.exe`, and running stage 1/2 over the `.sys` files inside.
+Downloading and scanning is `sweep.py`; see the next section.
 
 
 ## Bring your own catalog
@@ -205,13 +204,13 @@ string in the image, build recency, IOCTL code cluster size, and a
 `IoCreateSymbolicLink` import. Microsoft blocklist hits drop by 1000, LOLDrivers
 hits by 60.
 
-Example over the default query list:
+Example output:
 
 ```
 152 packages, downloading 12
 9 drivers with dangerous imports
- 109 clean 2025-02-05  mmmapio  AsusSAIO.sys
-      ASUSTeK COMPUTER INC. - System - 1.1.36.0
+ 109 clean 2025-02-05  mmmapio  driver.sys
+      vendor package
       apis: MmMapIoSpace
       ioctl codes: 12  symbolic link: 1
 ```
