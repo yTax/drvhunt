@@ -14,6 +14,7 @@ or executed.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import ioctls
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.join(ROOT, "corpus", "sweep")
+DEFAULT_CACHE = os.path.join(ROOT, "corpus", "sweep.json")
 
 VENDORS = [
     "asus", "msi", "gigabyte", "asrock", "razer", "corsair", "nzxt", "evga",
@@ -46,6 +48,10 @@ BAD_TITLE = re.compile(
 INTERESTING = (drvhunt.SECTION_MAP | drvhunt.PHYS_MAP | drvhunt.PHYS_RANGES
                | drvhunt.PROCESS_OPS | drvhunt.MSR)
 
+MAX_DRIVER = 64 * 1024 * 1024
+MAX_DISASM = 8 * 1024 * 1024
+MAX_PACKAGE_MB = 60
+
 
 def age_points(built):
     if not built:
@@ -61,6 +67,19 @@ def age_points(built):
     return 0
 
 
+def size_mb(text):
+    match = re.match(r"([\d.]+)\s*(KB|MB|GB)", text or "")
+    if not match:
+        return 0.0
+    value = float(match.group(1))
+    unit = match.group(2)
+    if unit == "KB":
+        return value / 1024
+    if unit == "GB":
+        return value * 1024
+    return value
+
+
 def vendor_key(title):
     first = title.split()[0].lower() if title.split() else title.lower()
     return first.strip(".,()")
@@ -73,7 +92,8 @@ def driver_rows(folder, title, block_hashes, block_names, lol_hashes):
             if not name.lower().endswith(".sys"):
                 continue
             path = os.path.join(root, name)
-            if os.path.getsize(path) > 64 * 1024 * 1024:
+            size = os.path.getsize(path)
+            if size > MAX_DRIVER:
                 continue
             try:
                 info = drvhunt.read_pe(path)
@@ -82,13 +102,16 @@ def driver_rows(folder, title, block_hashes, block_names, lol_hashes):
             flags = drvhunt.classify(info["imports"])
             if not flags:
                 continue
-            digest = __import__("hashlib").sha256(info["raw"]).hexdigest().upper()
+            digest = hashlib.sha256(info["raw"]).hexdigest().upper()
             apis = sorted({n for _, n, _ in info["imports"] if n in INTERESTING})
             link = any(n == "IoCreateSymbolicLink" for _, n, _ in info["imports"])
             devices = drvhunt.device_names(info["raw"])
             physical = any("PhysicalMemory" in d for d in devices)
-            cluster, _err = ioctls.scan(path)
-            codes = len(cluster["codes"]) if cluster else 0
+            codes = 0
+            if size <= MAX_DISASM:
+                cluster, _err = ioctls.scan(path)
+                if cluster:
+                    codes = len(cluster["codes"])
             score = sum(WEIGHTS[f] for f in flags)
             score += age_points(info.get("built", 0))
             if physical:
@@ -114,33 +137,27 @@ def driver_rows(folder, title, block_hashes, block_names, lol_hashes):
     return rows
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--query", action="append", default=None,
-                    help="catalog search term, repeatable")
-    ap.add_argument("--pages", type=int, default=1)
-    ap.add_argument("--download", type=int, default=8,
-                    help="packages to download and scan")
-    ap.add_argument("--out", default=DEFAULT_OUT)
-    ap.add_argument("--json", action="store_true")
-    args = ap.parse_args()
-
-    queries = args.query or QUERIES
+def collect(queries, pages, log=print):
     entries = {}
     for query in queries:
         try:
-            found = catalog.search(query, args.pages)
+            found = catalog.search(query, pages)
         except OSError as exc:
-            print(f"search {query!r}: {exc}", file=sys.stderr)
+            log(f"search {query!r}: {exc}")
             continue
         for row in found:
             if "driver" not in row["classification"].lower():
                 continue
             if BAD_TITLE.search(row["title"]):
                 continue
+            if size_mb(row.get("size")) > MAX_PACKAGE_MB:
+                continue
             entries.setdefault((row["title"].lower(), row["version"]), row)
+    return list(entries.values())
 
-    ranked = sorted(entries.values(), key=lambda r: r["score"], reverse=True)
+
+def pick(entries, limit):
+    ranked = sorted(entries, key=lambda r: r["score"], reverse=True)
     picked = []
     per_vendor = {}
     for row in ranked:
@@ -149,26 +166,33 @@ def main():
             continue
         per_vendor[key] = per_vendor.get(key, 0) + 1
         picked.append(row)
-        if len(picked) >= args.download:
+        if len(picked) >= limit:
             break
-    print(f"{len(entries)} packages, downloading {len(picked)}")
+    return picked
+
+
+def run(queries=None, pages=1, download=8, out=DEFAULT_OUT,
+        blocklist=None, loldrivers=None, log=print):
+    entries = collect(queries or QUERIES, pages, log)
+    picked = pick(entries, download)
+    log(f"{len(entries)} packages, downloading {len(picked)}")
 
     block_hashes, block_names = drvhunt.load_blocklist(
-        os.path.join(ROOT, "corpus", "DriverPolicy_Enforced.xml"))
-    lol_path = os.path.join(ROOT, "corpus", "loldrivers.csv")
-    lol_hashes = drvhunt.load_loldrivers(lol_path)
+        blocklist or os.path.join(ROOT, "corpus", "DriverPolicy_Enforced.xml"))
+    lol_hashes = drvhunt.load_loldrivers(
+        loldrivers or os.path.join(ROOT, "corpus", "loldrivers.csv"))
 
     drivers = []
     seen = set()
     for index, row in enumerate(picked, 1):
-        folder = os.path.join(args.out, row["id"])
+        folder = os.path.join(out, row["id"])
         marker = os.path.join(folder, ".done")
         try:
             if not os.path.exists(marker):
                 catalog.download(row["id"], folder)
                 open(marker, "w").write("1")
         except (OSError, SystemExit) as exc:
-            print(f"[{index}] {row['title'][:60]}: {exc}", file=sys.stderr)
+            log(f"[{index}] {row['title'][:60]}: {exc}")
             continue
         for driver in driver_rows(folder, row["title"], block_hashes,
                                   block_names, lol_hashes):
@@ -178,31 +202,56 @@ def main():
             seen.add(key)
             driver["update_id"] = row["id"]
             drivers.append(driver)
-        print(f"[{index}/{len(picked)}] {row['title'][:70]}")
+        log(f"[{index}/{len(picked)}] {row['title'][:70]}")
 
     drivers.sort(key=lambda r: r["score"], reverse=True)
-    if args.json:
-        print(json.dumps(drivers, indent=1))
-        return
+    return drivers
 
-    print()
-    print(f"{len(drivers)} drivers with dangerous imports")
+
+def format_rows(drivers):
+    lines = [f"{len(drivers)} drivers with dangerous imports", ""]
     for r in drivers:
         stamp = "-"
         if r["built"]:
             stamp = datetime.datetime.fromtimestamp(
                 r["built"], datetime.timezone.utc).strftime("%Y-%m-%d")
         state = "MS" if r["ms"] else ("LOL" if r["lol"] else "clean")
-        devices = ", ".join(d for d in r["devices"] if "PhysicalMemory" in d)
-        print(f"{r['score']:4} {state:5} {stamp}  {','.join(r['flags']):24} "
-              f"{r['name']}")
-        print(f"      {r['package'][:70]}")
-        print(f"      apis: {', '.join(r['apis'])}")
+        lines.append(f"{r['score']:4} {state:5} {stamp}  "
+                     f"{','.join(r['flags']):24} {r['name']}")
+        lines.append(f"      {r['package'][:70]}")
+        lines.append(f"      apis: {', '.join(r['apis'])}")
         if r["codes"] or r["link"]:
-            print(f"      ioctl codes: {r['codes']}  symbolic link: "
-                  f"{int(r['link'])}")
-        if devices:
-            print(f"      physical device: {devices}")
+            lines.append(f"      ioctl codes: {r['codes']}  symbolic link: "
+                         f"{int(r['link'])}")
+        physical = [d for d in r["devices"] if "PhysicalMemory" in d]
+        if physical:
+            lines.append(f"      physical device: {', '.join(physical)}")
+    return lines
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--query", action="append", default=None,
+                    help="catalog search term, repeatable")
+    ap.add_argument("--pages", type=int, default=1)
+    ap.add_argument("--download", type=int, default=8,
+                    help="packages to download and scan")
+    ap.add_argument("--out", default=DEFAULT_OUT)
+    ap.add_argument("--save", default=None,
+                    help="write results as json")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args()
+
+    drivers = run(args.query, args.pages, args.download, args.out)
+    if args.save or args.json:
+        text = json.dumps(drivers, indent=1)
+        if args.save:
+            os.makedirs(os.path.dirname(os.path.abspath(args.save)), exist_ok=True)
+            open(args.save, "w", encoding="utf-8", newline="\n").write(text)
+        if args.json:
+            print(text)
+            return
+    print("\n".join(format_rows(drivers)))
 
 
 if __name__ == "__main__":

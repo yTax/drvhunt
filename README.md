@@ -14,6 +14,20 @@ driver blocklist and the LOLDrivers feed.
 to its API, and pulls the `CTL_CODE`-shaped constants found near calls to the
 dangerous APIs. That gives candidate IOCTL numbers to feed into a disassembler.
 
+## Terminal UI
+
+`tui.py` shows the cached sweep, the selected driver's imports, IOCTL cluster
+and devices, and can start a live sweep.
+
+```
+python tui.py
+```
+
+<img src="docs/tui.png" alt="drvhunt sweep results" width="960">
+
+Keys: `r` run a sweep, `l` load the cache, `s` save the table, `j`/`k` move,
+`q` quit. `sweep.json` is written under `corpus/` and read on start.
+
 ## Usage
 
 ```
