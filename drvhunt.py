@@ -207,160 +207,6 @@ def deep_scan(path, dumpbin, max_size=8 * 1024 * 1024):
             "all": sorted({v for _, v in cmps})}, None
 
 
-def dispatch_scan(path, dumpbin, max_size=8 * 1024 * 1024):
-    """Find the IRP_MJ_DEVICE_CONTROL handler and list IOCTL-shaped constants
-    and jump-table dispatches inside it."""
-    if os.path.getsize(path) > max_size:
-        return None, "too large for stage 3"
-    try:
-        out = subprocess.check_output([dumpbin, "/disasm", path], stderr=subprocess.STDOUT)
-    except (OSError, subprocess.CalledProcessError) as exc:
-        return None, f"dumpbin failed: {exc}"
-    lines = out.decode("latin1", "replace").splitlines()
-    info_base = read_pe(path)["image_base"]
-
-    # DriverObject->MajorFunction[14] == +0x70. Look for a store to it and
-    # resolve the source register from a nearby lea.
-    handler = None
-    for i, line in enumerate(lines):
-        m = re.search(r"mov\s+qword ptr \[(\w+)\+70h\],\s*(\w+)", line, re.I)
-        if not m:
-            continue
-        src = m.group(2)
-        for j in range(i - 1, max(0, i - 200), -1):
-            lm = re.search(r"lea\s+" + re.escape(src) + r",\[([0-9A-F]+)h\]", lines[j], re.I)
-            if lm:
-                candidate = int(lm.group(1), 16)
-                if info_base <= candidate < info_base + 0x400000:
-                    handler = candidate
-                    break
-        if handler:
-            break
-    if not handler:
-        return None, "no MajorFunction[14] store found"
-
-    lo, hi = handler, handler + 0x800
-    cmps, tables = set(), []
-    for line in lines:
-        s = line.strip()
-        m = re.match(r"([0-9A-F]+):", s)
-        if not m:
-            continue
-        addr = int(m.group(1), 16)
-        if not (lo <= addr <= hi):
-            continue
-        cm = re.search(r"\bcmp\s+\w+,\s*([0-9A-F]+)h\s*$", s, re.I)
-        if cm:
-            value = int(cm.group(1), 16)
-            if 0x80000000 <= value <= 0x80FFFFFF or 0x00020000 <= value <= 0x003FFFFF:
-                cmps.add(value)
-        if re.search(r"jmp\s+qword ptr \[", s, re.I):
-            tables.append(addr)
-
-    return {"handler": handler, "ioctls": sorted(cmps), "table_jumps": len(tables)}, None
-
-
-def _sections(data):
-    e = struct.unpack_from("<I", data, 0x3C)[0]
-    coff = e + 4
-    n = struct.unpack_from("<H", data, coff + 2)[0]
-    osz = struct.unpack_from("<H", data, coff + 16)[0]
-    opt = coff + 20
-    magic = struct.unpack_from("<H", data, opt)[0]
-    if magic == 0x20B:
-        base = struct.unpack_from("<Q", data, opt + 24)[0]
-    else:
-        base = struct.unpack_from("<I", data, opt + 28)[0]
-    sec = opt + osz
-    out = []
-    for i in range(n):
-        o = sec + i * 40
-        name = data[o:o + 8].rstrip(b"\0").decode("latin1", "replace")
-        vs, va, rs, rp = struct.unpack_from("<IIII", data, o + 8)
-        out.append((name, va, vs, rs, rp))
-    return base, out
-
-
-def dispatch_scan_cs(path):
-    """Stage 3 with capstone: resolve IRP_MJ_DEVICE_CONTROL and score the
-    candidates by how many IOCTL-shaped compares live inside them."""
-    try:
-        from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-        from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP
-    except ImportError as exc:
-        return None, f"capstone missing: {exc}"
-
-    data = open(path, "rb").read()
-    base, sections = _sections(data)
-    text = next((s for s in sections if s[0] == ".text"), None)
-    if not text:
-        return None, "no .text section"
-    _, va, vsize, raw_size, raw_ptr = text
-    blob = data[raw_ptr:raw_ptr + raw_size]
-    md = Cs(CS_ARCH_X86, CS_MODE_64)
-    md.detail = True
-    insns = list(md.disasm(blob, base + va))
-    lo, hi = base + va, base + va + vsize
-
-    def ctl(imm):
-        return 0x80000000 <= imm <= 0x80FFFFFF or 0x00020000 <= imm <= 0x003FFFFF
-
-    candidates = set()
-    for i, ins in enumerate(insns):
-        if ins.mnemonic != "mov" or len(ins.operands) != 2:
-            continue
-        dst, src = ins.operands
-        if dst.type != X86_OP_MEM or src.type != X86_OP_REG:
-            continue
-        if dst.mem.base == 0 or dst.mem.index != 0 or dst.mem.disp != 0x70 or dst.size != 8:
-            continue
-        reg = ins.reg_name(src.reg)
-        for j in range(i - 1, max(0, i - 300), -1):
-            prev = insns[j]
-            if prev.mnemonic == "lea" and len(prev.operands) == 2:
-                d, s = prev.operands
-                if (s.type == X86_OP_MEM and s.mem.base == X86_REG_RIP and
-                        d.type == X86_OP_REG and prev.reg_name(d.reg) == reg):
-                    target = prev.address + prev.size + s.mem.disp
-                    if lo <= target < hi:
-                        candidates.add(target)
-                    break
-            if prev.mnemonic == "mov" and len(prev.operands) == 2:
-                d, s = prev.operands
-                if s.type == X86_OP_IMM and d.type == X86_OP_REG and prev.reg_name(d.reg) == reg:
-                    if lo <= s.imm < hi:
-                        candidates.add(s.imm)
-                    break
-
-    best = None
-    for target in candidates:
-        regions = [(target, target + 0x800)]
-        for x in insns:
-            if not (target <= x.address < target + 0x800):
-                continue
-            if (x.mnemonic == "call" and x.operands and x.operands[0].type == X86_OP_IMM):
-                callee = x.operands[0].imm
-                if lo <= callee < hi:
-                    regions.append((callee, callee + 0x800))
-        codes, table = set(), False
-        for start, end in regions:
-            for x in insns:
-                if not (start <= x.address < end):
-                    continue
-                if (x.mnemonic == "cmp" and len(x.operands) == 2 and
-                        x.operands[1].type == X86_OP_IMM and ctl(x.operands[1].imm)):
-                    codes.add(x.operands[1].imm & 0xFFFFFFFF)
-                if (x.mnemonic == "jmp" and x.operands and x.operands[0].type == X86_OP_MEM and
-                        x.operands[0].mem.index != 0):
-                    table = True
-        score = len(codes) + (3 if table else 0)
-        if best is None or score > best["score"]:
-            best = {"handler": target, "ioctls": sorted(codes), "table": table, "score": score}
-    if not best:
-        return None, "no handler candidate"
-    return best, None
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("target")
@@ -423,16 +269,15 @@ def main():
                 print(f"      calls: {', '.join(detail['apis'])}")
                 print(f"      ioctl candidates: {codes}")
         if args.dispatch:
-            detail, err = dispatch_scan_cs(r["path"])
-            if err:
-                detail, err = dispatch_scan(r["path"], dumpbin)
+            import ioctls
+            detail, err = ioctls.scan(r["path"])
             if err:
                 print(f"      stage3: {err}")
             elif detail:
-                codes = " ".join(f"0x{c:08X}" for c in detail["ioctls"][:16]) or "-"
-                extra = f" switch={int(detail.get('table', False))}"
-                print(f"      dispatch handler: 0x{detail['handler']:X}{extra}")
-                print(f"      ioctls in handler: {codes}")
+                codes = " ".join(f"0x{c:08X}" for c in detail["codes"][:16]) or "-"
+                print(f"      cluster at 0x{detail['start']:X}  codes={len(detail['codes'])}"
+                      f"  groups={detail['groups']}  switch={int(detail['table'])}")
+                print(f"      ioctl codes: {codes}")
 
 
 if __name__ == "__main__":

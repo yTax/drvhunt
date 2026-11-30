@@ -82,20 +82,25 @@ Register it in `opencode.json`:
 Then the agent can call `scan` on `C:\Windows\System32\DriverStore\FileRepository`,
 get the ranked list, and `deep` a specific file without leaving the session.
 
-## Stage 3 status
+## Stage 3
 
-`--dispatch` uses capstone: it finds the `DriverObject->MajorFunction[14]` store,
-resolves the handler, follows one level of direct calls, and lists the
-IOCTL-shaped constants in those regions.
-
-Works:
+`--dispatch` finds the dispatch by where the codes are, not by guessing the IRP
+handler. It disassembles `.text` with capstone, collects every `cmp`/`sub` with
+a `CTL_CODE`-shaped immediate, groups them by proximity, and reports the densest
+group.
 
 ```
-DirectIo64.sys  handler 0x1400010C0  -> 0x8011E044 0x8011E04C 0x8011E050 ...
-gibepext.sys    handler 0x140001E80  -> 0x0022E00C 0x0022E010
+DirectIo64.sys  cluster 0x140001157  16 codes  -> 0x8011E044 0x8011E04C ...
+gibepext.sys    cluster 0x1400016F2   3 codes  -> 0x00226007 0x0022E00C 0x0022E010
+bxvbda.sys      cluster 0x1400047F2   9 codes  -> 0x80002000 .. 0x80002020
 ```
 
-Still missed: dispatchers that use `sub eax, base; jmp [table+rax*8]` with no
-`cmp reg, imm32` at all (`pstrip64.sys`). Resolving those needs the switch
-table walked, which is the next step.
+The earlier version resolved `MajorFunction[14]` and picked the wrong function
+on bxvbda (a cleanup stub). Clustering avoids that class of error: if the codes
+aren't there, there's nothing to report.
+
+Not covered: dispatchers that compute the code (`sub eax, base`) and jump
+through a table without comparing constants — `pstrip64.sys` returns
+`no IOCTL-shaped constants`. Walking the switch table is the next step.
+
 
