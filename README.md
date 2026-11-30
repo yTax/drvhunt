@@ -103,4 +103,31 @@ Not covered: dispatchers that compute the code (`sub eax, base`) and jump
 through a table without comparing constants - `pstrip64.sys` returns
 `no IOCTL-shaped constants`. Walking the switch table is the next step.
 
+## Catalog skim
 
+`catalog.py` queries the Microsoft Update Catalog and scores driver packages by
+recency and by whether the title looks like a user-facing utility (RGB, fan,
+thermal, overclock, peripherals) instead of core plumbing. Nothing is
+downloaded.
+
+```
+python catalog.py "corsair" --top 10
+python catalog.py --scenes --top 20
+```
+
+Output:
+
+```
+ 22  12/20/2022  Drivers (Other Hardware)  CORSAIR MEMORY, INC. - Monitor - 1.0.0.0
+      id=f58f78b7-...  17 KB
+ 21  6/6/2024   Drivers (Other Hardware)  ASUSTeK Computer Inc. - Mouse - 1.0.58.0
+      id=94eda81f-...  1.1 MB
+```
+
+Scenes are the built-in query list (rgb, fan control, thermal, overclock,
+gaming keyboard, gaming mouse, motherboard utility, water cooler, lcd display).
+The score is recency (0-50) plus keyword and vendor weight, minus anything that
+looks like a security update.
+
+The missing step is downloading the CAB for a scored entry, expanding it with
+`expand.exe`, and running stage 1/2 over the `.sys` files inside.
