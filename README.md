@@ -30,6 +30,12 @@ Keys: `r` run a sweep, `l` load the cache, `s` save the table, `j`/`k` move,
 
 ## Usage
 
+Python 3.11 or newer. Dependencies:
+
+```
+pip install -r requirements.txt
+```
+
 ```
 python drvhunt.py <dir-or-file> [--deep]
                   [--blocklist DriverPolicy_Enforced.xml]
