@@ -4,7 +4,7 @@
 Tools:
     scan      - import scan + blocklist cross-check for a file or directory
     deep      - disassembly pass: dangerous API calls and IOCTL-shaped constants
-    dispatch  - experimental: IRP_MJ_DEVICE_CONTROL handler and its constants
+    dispatch  - cluster IOCTL-shaped constants to locate the dispatcher
 
 Protocol: one JSON-RPC object per line on stdin/stdout.
 """
@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drvhunt
+import ioctls
 
 TOOLS = [
     {
@@ -41,7 +42,7 @@ TOOLS = [
     },
     {
         "name": "dispatch",
-        "description": "Experimental: resolve IRP_MJ_DEVICE_CONTROL and list IOCTL constants in it.",
+        "description": "Locate the IOCTL dispatcher by clustering CTL_CODE-shaped constants.",
         "inputSchema": {
             "type": "object",
             "properties": {"path": {"type": "string"}},
@@ -94,7 +95,7 @@ def tool_deep(args):
 
 
 def tool_dispatch(args):
-    detail, err = drvhunt.dispatch_scan(args["path"], drvhunt.guess_dumpbin())
+    detail, err = ioctls.scan(args["path"])
     if err:
         return {"error": err}
     return detail
