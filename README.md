@@ -287,3 +287,29 @@ have the hashes. The corpus is useful for testing a pipeline or for parts, not
 as a source of a driver nobody recognises. Fresh drivers come from the Update
 Catalog or a vendor installer that has not been indexed yet.
 
+## Ledger
+
+`ledger.py` keeps a sqlite record of every hash the funnel has seen: where it
+first turned up, when, its primitives, and whether it is on an abuse feed. A
+re-run records what it scans and reports only what it has not seen before, so
+sweeping a DriverStore twice surfaces the new drivers instead of the whole list.
+
+```
+python ledger.py import --blocklist corpus/DriverPolicy_Enforced.xml \
+                        --loldrivers corpus/loldrivers.csv
+python ledger.py add C:\Windows\System32\drivers --source driverstore
+python ledger.py novel C:\Windows\System32\drivers
+python ledger.py stats
+```
+
+The Microsoft blocklist and LOLDrivers fold in as known rows, so a hash anyone
+already tracks is never counted as novel. `novel` lists what is new without
+recording; `add` records. The database is `[ledger].db` from `drvhunt.toml`
+(`corpus/ledger.db` by default, gitignored).
+
+```
+138 hashes: 134 samples, 4 known-bad, 134 with primitives
+   137 namazso
+     1 blocklist
+```
+

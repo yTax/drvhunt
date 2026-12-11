@@ -25,3 +25,6 @@ loldrivers = "corpus/loldrivers.csv"
 
 [ui]
 cache = "corpus/sweep.json"
+
+[ledger]
+db = "corpus/ledger.db"

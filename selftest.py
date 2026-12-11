@@ -8,12 +8,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 import analysis
 import catalog
 import drvhunt
 import ioctls
+import ledger
 import sweep
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -153,6 +155,26 @@ def test_analysis():
     return f"{len(sites)} map sites"
 
 
+def test_ledger():
+    a, b = "ab" * 32, "cd" * 32
+    with tempfile.TemporaryDirectory() as dir:
+        led = ledger.Ledger(os.path.join(dir, "t.db"))
+        assert led.record(a, name="a.sys", source="local", flags=["mmmapio"]), "first insert not novel"
+        assert not led.record(a, name="a.sys", source="local"), "second insert counted as novel"
+        new = led.fold_feed("loldrivers", {a, b})
+        assert new == 1, f"{new} new, expected 1"
+        assert led.get(a)["known"] == 1, "folded sample not marked known"
+        assert led.get(a)["source"] == "local", "first source not kept"
+        # a known hash is not novel when it later turns up in a scan, and the scan fills blanks
+        assert not led.record(b, name="c.sys", flags=["section-map"]), "known hash counted as novel"
+        assert led.get(b)["flags"] == "section-map", "scan did not fill flags"
+        assert led.get(b)["known"] == 1, "known not sticky"
+        s = led.stats()
+        assert s["total"] == 2 and s["known"] == 2, s
+        led.close()
+    return "ok"
+
+
 def test_cli():
     if not drivers():
         return "skip"
@@ -176,6 +198,7 @@ def main():
         ("package selection", test_pick),
         ("driver scan", test_driver_rows),
         ("gate and map analysis", test_analysis),
+        ("ledger", test_ledger),
         ("cli json", test_cli),
     ]
     passed = sum(check(name, fn) for name, fn in checks)
