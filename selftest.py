@@ -103,9 +103,11 @@ def test_ioctls():
         detail, err = ioctls.scan(path)
         assert detail or err, "neither a result nor an error"
         if detail:
-            assert detail["codes"], "cluster without codes"
+            assert detail["codes"], "result without codes"
+            assert "handlers" in detail, "no handler map"
+            assert all(isinstance(v, int) for v in detail["handlers"].values())
             hits += 1
-    return f"{hits}/10 with clusters"
+    return f"{hits}/10 with codes"
 
 
 def test_scoring():

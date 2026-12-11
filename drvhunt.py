@@ -314,10 +314,13 @@ def main():
             if err:
                 print(f"      stage3: {err}")
             elif detail:
-                codes = " ".join(f"0x{c:08X}" for c in detail["codes"][:16]) or "-"
-                print(f"      cluster at 0x{detail['start']:X}  codes={len(detail['codes'])}"
+                print(f"      dispatch 0x{detail['start']:X}  codes={len(detail['codes'])}"
                       f"  groups={detail['groups']}  switch={int(detail['table'])}")
-                print(f"      ioctl codes: {codes}")
+                parts = []
+                for c in detail["codes"][:12]:
+                    handler = detail.get("handlers", {}).get(c, 0)
+                    parts.append(f"0x{c:08X}->0x{handler:X}" if handler else f"0x{c:08X}")
+                print(f"      ioctl codes: {' '.join(parts) or '-'}")
 
 
 if __name__ == "__main__":

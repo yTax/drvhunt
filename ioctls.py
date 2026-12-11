@@ -1,11 +1,20 @@
-﻿"""Stage 3: locate IOCTL dispatch by clustering CTL_CODE-shaped constants.
+﻿"""Stage 3: recover IOCTL codes and their handlers from the dispatch.
 
-No MajorFunction table guessing. The dispatcher is where the driver compares
-(or subtracts) the control codes, so find those instructions and group them by
-proximity. The densest group is the dispatch.
+The dispatcher reads the control code from the I/O stack location (IoControlCode
+at +0x18) and branches on it. Anchor on that read, follow the register, and
+record every value it is compared against through an equality branch together
+with the branch target: the value is an IOCTL code and the target is its
+handler. Codes hoisted into a register (`mov r,code; cmp cc,r`) and small codes
+(device type 0, below any plausible constant range) are both caught this way; a
+constant-range filter misses both and cannot tell an IOCTL code from any other
+integer without the anchor.
+
+Falls back to clustering CTL_CODE-shaped constants when no control-code read is
+found - computed or obfuscated dispatch, where walking the jump table is the
+next step.
 """
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-from capstone.x86 import X86_OP_IMM, X86_OP_MEM
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
 
 import drvhunt
 
@@ -33,18 +42,93 @@ def _ctl(imm):
     return 0x80000000 <= imm <= 0x80FFFFFF or 0x00020000 <= imm <= 0x003FFFFF
 
 
-def scan(path):
-    data = open(path, "rb").read()
-    base, sections = _sections(data)
-    text = next((s for s in sections if s[0] == ".text"), None)
-    if not text:
-        return None, "no .text section"
-    _, va, vsize, raw_size, raw_ptr = text
-    blob = data[raw_ptr:raw_ptr + raw_size]
-    md = Cs(CS_ARCH_X86, CS_MODE_64)
-    md.detail = True
-    insns = list(md.disasm(blob, base + va))
+def _fam(reg):
+    if not reg:
+        return reg
+    if len(reg) > 2 and reg[-1] in "dwb" and reg[-2].isdigit():
+        reg = reg[:-1]
+    if len(reg) == 3 and reg[0] == "e":
+        reg = "r" + reg[1:]
+    return {"ax": "rax", "bx": "rbx", "cx": "rcx", "dx": "rdx", "si": "rsi",
+            "di": "rdi", "bp": "rbp", "sp": "rsp"}.get(reg, reg)
 
+
+_EQ = ("je", "jz", "jne", "jnz")
+
+
+def _dispatch(insns):
+    """Recover IOCTL code -> handler edges by anchoring on the control-code read.
+
+    Returns (handlers, sites, table): handlers maps each code to the branch
+    target (0 when it is a fall-through), sites lists the control-code reads
+    that produced codes, table is set when a computed jump is seen."""
+    n = len(insns)
+    handlers = {}
+    sites = []
+    table = False
+    for i, ins in enumerate(insns):
+        if ins.mnemonic != "mov" or len(ins.operands) != 2:
+            continue
+        dst, src = ins.operands
+        if not (dst.type == X86_OP_REG and src.type == X86_OP_MEM
+                and src.mem.disp == 0x18 and src.mem.base != 0 and src.mem.index == 0):
+            continue
+        cc = {_fam(ins.reg_name(dst.reg))}   # registers holding the control code
+        const = {}                           # registers holding a hoisted immediate
+        found = []
+        for j in range(i + 1, min(i + 600, n)):
+            k = insns[j]
+            mn = k.mnemonic
+            if mn == "int3":
+                break
+            ops = k.operands
+            if mn == "mov" and len(ops) == 2 and ops[0].type == X86_OP_REG:
+                reg = _fam(k.reg_name(ops[0].reg))
+                if ops[1].type == X86_OP_IMM:
+                    const[reg] = ops[1].imm & 0xFFFFFFFF
+                    cc.discard(reg)
+                elif ops[1].type == X86_OP_REG and _fam(k.reg_name(ops[1].reg)) in cc:
+                    cc.add(reg)
+                    const.pop(reg, None)
+                else:
+                    cc.discard(reg)
+                    const.pop(reg, None)
+                continue
+            if mn == "sub" and ops and ops[0].type == X86_OP_REG \
+                    and _fam(k.reg_name(ops[0].reg)) in cc and ops[1].type == X86_OP_IMM:
+                table = True   # rebased to an index; a jump table follows
+                break
+            if mn == "jmp" and ops and ops[0].type == X86_OP_MEM \
+                    and ops[0].mem.index != 0 and _fam(k.reg_name(ops[0].mem.index)) in cc:
+                table = True
+                continue
+            if mn == "cmp" and len(ops) == 2 and ops[0].type == X86_OP_REG \
+                    and _fam(k.reg_name(ops[0].reg)) in cc:
+                nxt = insns[j + 1] if j + 1 < n else None
+                if not (nxt and nxt.mnemonic in _EQ and nxt.operands
+                        and nxt.operands[0].type == X86_OP_IMM):
+                    continue   # a bound (ja/jb) or other test, not an IOCTL compare
+                if ops[1].type == X86_OP_IMM:
+                    code = ops[1].imm & 0xFFFFFFFF
+                elif ops[1].type == X86_OP_REG and _fam(k.reg_name(ops[1].reg)) in const:
+                    code = const[_fam(k.reg_name(ops[1].reg))]
+                else:
+                    continue
+                if code == 0:
+                    continue
+                if nxt.mnemonic in ("je", "jz"):
+                    target = nxt.operands[0].imm
+                else:
+                    target = insns[j + 2].address if j + 2 < n else 0
+                handlers.setdefault(code, target)
+                found.append(code)
+        if found:
+            sites.append(ins.address)
+    return handlers, sites, table
+
+
+def _cluster(insns):
+    """Fallback: group CTL_CODE-shaped constants by proximity, densest wins."""
     hits = []
     for ins in insns:
         if len(ins.operands) == 2 and ins.operands[1].type == X86_OP_IMM:
@@ -52,8 +136,7 @@ def scan(path):
             if _ctl(value) and ins.mnemonic in ("cmp", "sub"):
                 hits.append((ins.address, value, ins.mnemonic))
     if not hits:
-        return None, "no IOCTL-shaped constants"
-
+        return None
     hits.sort()
     groups = []
     for addr, value, kind in hits:
@@ -66,23 +149,35 @@ def scan(path):
             groups.append({"start": addr, "end": addr, "codes": {value}, "kinds": {kind}})
     groups.sort(key=lambda g: len(g["codes"]), reverse=True)
     best = groups[0]
-
-    table = False
-    for ins in insns:
-        if not (best["start"] <= ins.address < best["end"] + 0x300):
-            continue
-        if (ins.mnemonic == "jmp" and ins.operands and ins.operands[0].type == X86_OP_MEM
-                and ins.operands[0].mem.index != 0):
-            table = True
-            break
-
-    return {
-        "start": best["start"],
-        "codes": sorted(best["codes"]),
-        "kinds": sorted(best["kinds"]),
-        "table": table,
-        "groups": len(groups),
-        "hits": len(hits),
-    }, None
+    table = any(ins.mnemonic == "jmp" and ins.operands and ins.operands[0].type == X86_OP_MEM
+                and ins.operands[0].mem.index != 0
+                and best["start"] <= ins.address < best["end"] + 0x300 for ins in insns)
+    return {"start": best["start"], "codes": sorted(best["codes"]),
+            "kinds": sorted(best["kinds"]), "table": table,
+            "groups": len(groups), "hits": len(hits), "handlers": {}}
 
 
+def scan(path):
+    data = open(path, "rb").read()
+    base, sections = _sections(data)
+    text = next((s for s in sections if s[0] == ".text"), None)
+    if not text:
+        return None, "no .text section"
+    _, va, vsize, raw_size, raw_ptr = text
+    blob = data[raw_ptr:raw_ptr + raw_size]
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    md.detail = True
+    insns = list(md.disasm(blob, base + va))
+
+    handlers, sites, table = _dispatch(insns)
+    if handlers:
+        codes = sorted(handlers)
+        return {"start": sites[0], "codes": codes,
+                "handlers": {c: handlers[c] for c in codes},
+                "kinds": ["dispatch"], "table": table,
+                "groups": len(sites), "hits": len(codes)}, None
+
+    clustered = _cluster(insns)
+    if clustered:
+        return clustered, None
+    return None, "no control-code dispatch or IOCTL-shaped constants"

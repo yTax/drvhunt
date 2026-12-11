@@ -104,24 +104,33 @@ get the ranked list, and `deep` a specific file without leaving the session.
 
 ## Stage 3
 
-`--dispatch` finds the dispatch by where the codes are, not by guessing the IRP
-handler. It disassembles `.text` with capstone, collects every `cmp`/`sub` with
-a `CTL_CODE`-shaped immediate, groups them by proximity, and reports the densest
-group.
+`--dispatch` recovers the IOCTL codes and the handler each one branches to. The
+control code is read from the I/O stack location (`IoControlCode` at `+0x18`);
+the pass anchors on that read, follows the register, and records every value it
+is compared against through an equality branch, with the branch target as the
+handler:
 
 ```
-DirectIo64.sys  cluster 0x140001157  16 codes  -> 0x8011E044 0x8011E04C ...
-gibepext.sys    cluster 0x1400016F2   3 codes  -> 0x00226007 0x0022E00C 0x0022E010
-bxvbda.sys      cluster 0x1400047F2   9 codes  -> 0x80002000 .. 0x80002020
+dispatch 0x1400112CF  codes=6  groups=1  switch=0
+ioctl codes: 0xA0406400->0x14001130E 0xA0406404->0x140011307 ...
 ```
 
-The earlier version resolved `MajorFunction[14]` and picked the wrong function
-on bxvbda (a cleanup stub). Clustering avoids that class of error: if the codes
-aren't there, there's nothing to report.
+Codes hoisted into a register (`mov r,code; cmp cc,r`) and small codes (device
+type 0) are both caught: the `+0x18` read is what tells an IOCTL compare from
+any other integer, so no constant-range guess is needed. Each `code -> handler`
+edge is what the handler analysis reads next.
 
-Not covered: dispatchers that compute the code (`sub eax, base`) and jump
-through a table without comparing constants - `pstrip64.sys` returns
-`no IOCTL-shaped constants`. Walking the switch table is the next step.
+With no control-code read, the pass falls back to clustering `CTL_CODE`-shaped
+constants by proximity, so a driver the anchor misses still reports something.
+Across the namazso corpus the anchored pass plus the fallback recover codes in
+about three quarters of the files, up from under a third for clustering alone.
+
+Not covered: dispatchers that compute the code and jump through a table
+(`sub eax, base; jmp [tbl+idx*8]`) are flagged `switch=1`, but the table targets
+are not walked yet; builds that read the code off an already-advanced
+`Parameters` pointer rather than `+0x18` fall through to the cluster pass.
+Walking the switch table and following the stack-location fetch are the next
+step.
 
 ## Caller gate and map provenance
 
